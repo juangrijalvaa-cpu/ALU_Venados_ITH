@@ -1,3 +1,4 @@
+`default_nettype none
 `timescale 1ns / 1ps
 
 // ============================================================================
@@ -137,6 +138,8 @@ module divider_2bit (
 
     cas_cell etapa2_lsb (.x(a[0]), .y(b[0]), .bin(1'b0),  .ctrl(q[0]), .d(r[0]),      .bout(bout3));
     cas_cell etapa2_msb (.x(p0),   .y(b[1]), .bin(bout3), .ctrl(q[0]), .d(r[1]),      .bout(bout4));
+
+    wire _unused_div = &{dummy_msb, 1'b0};
 endmodule
 
 // ============================================================================
@@ -195,16 +198,24 @@ module mux_alu_8bit (
 endmodule
 
 // ============================================================================
-// 8. MÓDULO PRINCIPAL (TOP-LEVEL): ALU UNIFICADA
+// 8. MÓDULO PRINCIPAL (TOP-LEVEL): ESTÁNDAR TINY TAPEOUT
 // ============================================================================
 module tt_um_alu_top (
-    input  wire [3:0] A,        // 4 terminales de entrada (Operando A)
-    input  wire [3:0] B,        // 4 terminales de entrada (Operando B) -> Total: 8 entradas
-    input  wire       M,        // Selector de Modo: 0 = Aritmético, 1 = Lógico
-    input  wire [1:0] S,        // Selectores de Operación (S[1]=S1, S[0]=S0)
-    output wire [7:0] Y,        // 8 terminales de salida principales
-    output wire [4:0] IO_BUS    // 8 terminales bidireccionales (Banderas / Bus expansión)
+    input  wire [7:0] ui_in,    // Entradas dedicadas: ui_in[3:0]=A, ui_in[7:4]=B
+    output wire [7:0] uo_out,   // Salidas dedicadas: Y[7:0]
+    input  wire [7:0] uio_in,   // IOs entrada: uio_in[0]=M, uio_in[2:1]=S[1:0]
+    output wire [7:0] uio_out,  // IOs salida: uio_out[7:3]=IO_BUS[4:0]
+    output wire [7:0] uio_oe,   // Habilitación de salida (1=salida, 0=entrada/Z)
+    input  wire       ena,      // Siempre 1 cuando el diseño está energizado
+    input  wire       clk,      // Reloj (no usado, ALU combinacional)
+    input  wire       rst_n     // Reset activo en bajo (no usado)
 );
+
+    // --- Decodificación de entradas según info.yaml ---
+    wire [3:0] A = ui_in[3:0];
+    wire [3:0] B = ui_in[7:4];
+    wire       M = uio_in[0];
+    wire [1:0] S = uio_in[2:1];
 
     // --- Cables internos de resultados aritméticos ---
     wire [3:0] res_sum;
@@ -263,23 +274,26 @@ module tt_um_alu_top (
     mux_alu_8bit u_mux (
         .in_sum(bus_sum),   .in_sub(bus_sub), .in_mul(bus_mul),   .in_div(bus_div),
         .in_and(bus_and),   .in_or(bus_or),   .in_nand(bus_nand), .in_nor(bus_nor),
-        .m(M), .s(S), .y(Y)
+        .m(M), .s(S), .y(uo_out)
     );
 
-    // --- Control del Puerto Bidireccional de 8 bits (Tri-estado) ---
-    // Cuando M = 0 (Aritmético): Exporta banderas de estado (Cout, Bout, Error Div, Residuo)
-    // Cuando M = 1 (Lógico): Alta impedancia (8'bzzzzzzzz) para lectura externa
-    reg [7:0] flags_out;
+    // --- Control de Banderas en IO_BUS[4:0] (uio[7:3]) ---
+    reg [4:0] flags_out;
     always @(*) begin
         case (S)
-            2'b00:   flags_out = {7'b0000000, cout_sum};
-            2'b01:   flags_out = {7'b0000000, bout_sub};
-            2'b10:   flags_out = 8'b00000000;
-            2'b11:   flags_out = {5'b00000, err_div, res_div_r};
-            default: flags_out = 8'b00000000;
+            2'b00:   flags_out = {4'b0000, cout_sum};
+            2'b01:   flags_out = {4'b0000, bout_sub};
+            2'b10:   flags_out = 5'b00000;
+            2'b11:   flags_out = {2'b00, err_div, res_div_r};
+            default: flags_out = 5'b00000;
         endcase
     end
 
-    assign IO_BUS = (M == 1'b0) ? flags_out : 8'bzzzz_zzzz;
+    // uio[2:0] siempre entradas (oe=0); uio[7:3] salidas en modo aritmético (M=0)
+    assign uio_out = {flags_out, 3'b000};
+    assign uio_oe  = (M == 1'b0) ? 8'b1111_1000 : 8'b0000_0000;
+
+    // Silenciar advertencias de Verilator para señales no utilizadas
+    wire _unused = &{ena, clk, rst_n, uio_in[7:3], 1'b0};
 
 endmodule
